@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import axios from 'axios';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Organization } from '../entities/organization.entity';
@@ -110,18 +111,89 @@ export class OrganizationService {
   }
 
   async updatePaystackKeys(id: string, dto: UpdateOrganizationKeysDto) {
-    const updatePayload: Partial<Organization> = { ...dto };
+    const updatePayload: Partial<Organization> = {};
+
+    // Blank fields must not overwrite stored values — the settings form sends
+    // empty strings for inputs the admin didn't touch, and an empty secret
+    // would previously wipe the encrypted key.
+    for (const key of ['paystack_public_key', 'paystack_secret_key', 'paystack_webhook_url'] as const) {
+      const value = dto[key];
+      if (typeof value === 'string' && value.trim()) {
+        (updatePayload as any)[key] = value.trim();
+      }
+    }
 
     // Encrypt the secret key before persisting. The public key is not a secret
     // (it is safe to expose to the browser) so it is stored as plaintext.
-    if (dto.paystack_secret_key) {
+    if (updatePayload.paystack_secret_key) {
       updatePayload.paystack_secret_key = this.encryptionService.encrypt(
-        dto.paystack_secret_key,
+        updatePayload.paystack_secret_key,
       );
+    }
+
+    if (Object.keys(updatePayload).length === 0) {
+      return this.findById(id);
     }
 
     await this.organizationRepository.update(id, updatePayload);
     return this.findById(id);
+  }
+
+  /**
+   * Non-secret view of the org's Paystack configuration for the settings UI.
+   * The secret key is never returned — only whether one is configured.
+   */
+  async getIntegrationStatus(organizationId: string) {
+    const org = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: ['id', 'paystack_public_key', 'paystack_secret_key', 'paystack_webhook_url'],
+    });
+
+    const secret = org?.paystack_secret_key
+      ? this.encryptionService.decrypt(org.paystack_secret_key)
+      : null;
+    const publicKey = org?.paystack_public_key?.trim() || null;
+
+    const mode = secret?.startsWith('sk_test') || publicKey?.startsWith('pk_test')
+      ? 'test'
+      : secret || publicKey
+        ? 'live'
+        : null;
+
+    return {
+      paystack: {
+        configured: Boolean(secret),
+        public_key: publicKey,
+        webhook_url: org?.paystack_webhook_url?.trim() || null,
+        mode,
+      },
+    };
+  }
+
+  /** Verifies the stored Paystack secret key against the Paystack API. */
+  async testPaystackConnection(organizationId: string) {
+    const secret = await this.getDecryptedPaystackSecretKey(organizationId);
+    if (!secret) {
+      return { success: false, message: 'No Paystack secret key configured' };
+    }
+
+    try {
+      const response = await axios.get('https://api.paystack.co/bank?perPage=1', {
+        headers: { Authorization: `Bearer ${secret}` },
+        timeout: 10000,
+      });
+      if (response.data?.status === true) {
+        return { success: true, message: 'Connected to Paystack successfully' };
+      }
+      return { success: false, message: response.data?.message || 'Paystack rejected the request' };
+    } catch (error: any) {
+      const status = error?.response?.status;
+      const message = error?.response?.data?.message || error?.message || 'Unknown error';
+      return {
+        success: false,
+        message: status === 401 ? 'Invalid Paystack secret key' : `Connection failed: ${message}`,
+      };
+    }
   }
 
   /**

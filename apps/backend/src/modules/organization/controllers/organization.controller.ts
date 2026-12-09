@@ -101,6 +101,20 @@ export class OrganizationController {
     return this.organizationService.updatePaystackKeys(req.user.organization_id, dto);
   }
 
+  /** Non-secret Paystack configuration status for the settings UI. */
+  @Get('integrations')
+  @Roles('ADMIN', 'STAFF')
+  async getIntegrations(@Request() req) {
+    return this.organizationService.getIntegrationStatus(req.user.organization_id);
+  }
+
+  /** Verifies the stored Paystack secret key against the Paystack API. */
+  @Post('paystack/test')
+  @Roles('ADMIN')
+  async testPaystackConnection(@Request() req) {
+    return this.organizationService.testPaystackConnection(req.user.organization_id);
+  }
+
   @Post('logo')
   @Roles('ADMIN')
   async uploadLogo(@Request() req, @Body() body: UploadLogoDto) {
