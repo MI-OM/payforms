@@ -314,6 +314,33 @@ export class ContactService {
     }) as ContactWithPasswordSetupToken;
   }
 
+  /**
+   * Regenerates the password-setup token and returns the contact with the
+   * plaintext token so the caller can email the invite link. Used by the
+   * resend-invite endpoint for contacts created before invite emails worked.
+   */
+  async resendInvite(organizationId: string, id: string) {
+    const contact = await this.contactRepository.findOne({
+      where: { id, organization_id: organizationId },
+    });
+    if (!contact) {
+      throw new NotFoundException('Contact not found');
+    }
+    if (!contact.email) {
+      throw new BadRequestException('Contact has no email address to send the invite to');
+    }
+
+    const passwordSetupToken = this.generateOpaqueToken();
+    contact.must_reset_password = true;
+    contact.password_reset_token = this.hashOpaqueToken(passwordSetupToken);
+    contact.password_reset_expires_at = new Date(Date.now() + 1000 * 60 * 60 * 24 * 7);
+    const saved = await this.contactRepository.save(contact);
+
+    return Object.assign(saved, {
+      password_setup_token: passwordSetupToken,
+    }) as ContactWithPasswordSetupToken;
+  }
+
   async delete(organizationId: string, id: string) {
     return this.contactRepository.delete({ id, organization_id: organizationId });
   }

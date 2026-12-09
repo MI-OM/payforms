@@ -90,6 +90,17 @@ export class ContactController {
     return contact;
   }
 
+  /** Regenerate the setup token and re-send the invite email. */
+  @Post(':id/resend-invite')
+  async resendInvite(@Request() req, @Param('id') id: string) {
+    const contact = await this.contactService.resendInvite(req.user.organization_id, id);
+    const inviteEmails = await this.contactImportService.sendPasswordSetupEmails(
+      req.user.organization_id,
+      [contact],
+    );
+    return Object.assign(contact, { invite_emails: inviteEmails });
+  }
+
   @Delete(':id')
   async deleteContact(@Request() req, @Param('id') id: string) {
     return this.contactService.delete(req.user.organization_id, id);

@@ -36,6 +36,13 @@ import {
 const ORGANIZATION_HARD_STOP_MESSAGE =
   'This organization has been suspended. Please contact support.';
 
+/**
+ * Orgs created before this instant are grandfathered — email verification
+ * was never enforced historically, so most existing tenants never verified.
+ * Only organizations created after the cutoff must verify before login.
+ */
+const EMAIL_VERIFICATION_ENFORCED_AFTER = new Date('2026-12-10T00:00:00.000Z');
+
 const SUBDOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const STAFF_INVITE_EXPIRY_DAYS = 7;
 const TWO_FACTOR_CHALLENGE_PURPOSE = '2fa-login';
@@ -728,6 +735,8 @@ export class AuthService {
 
     await this.assertValidTwoFactorAction(user, dto, true);
 
+    await this.assertOrganizationEmailVerified(user.organization_id);
+
     const tokens = await this.createTokens(user);
     return {
       ...tokens,
@@ -866,7 +875,25 @@ export class AuthService {
     }
   }
 
+  private async assertOrganizationEmailVerified(organizationId: string) {
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: ['id', 'email_verified', 'created_at'],
+    });
+
+    if (
+      organization
+      && !organization.email_verified
+      && organization.created_at >= EMAIL_VERIFICATION_ENFORCED_AFTER
+    ) {
+      throw new ForbiddenException(
+        'Please verify your organization email address before logging in. Check your inbox for the verification link, or request a new one.',
+      );
+    }
+  }
+
   private async buildLoginSuccessResponse(user: User) {
+    await this.assertOrganizationEmailVerified(user.organization_id);
     const userWithTwoFactor = await this.hydrateUserWithTwoFactor(user);
     if (userWithTwoFactor.two_factor_enabled && userWithTwoFactor.two_factor_secret) {
       return {
