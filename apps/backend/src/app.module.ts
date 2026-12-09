@@ -91,12 +91,12 @@ import { DomainEventsModule } from './common/events/domain-event.service';
         entities: [__dirname + '/modules/**/entities/*.entity{.ts,.js}'],
         migrations: [__dirname + '/database/migrations/*{.ts,.js}'],
         migrationsRun: false,
-        // TypeORM schema synchronization is dangerous in non-development
-        // environments: it auto-alters tables to match entity definitions and
-        // can silently drop columns. It is strictly limited to NODE_ENV=development
-        // and is always disabled in production. Never set NODE_ENV=development
-        // on a database with real customer data.
-        synchronize: process.env.NODE_ENV === 'development',
+        // TypeORM schema synchronization is dangerous anywhere near real
+        // data: it auto-alters tables to match entity definitions and can
+        // silently drop columns. It now requires an explicit DB_SYNCHRONIZE=true
+        // opt-in — NODE_ENV=development alone is not enough, because dev
+        // environments often point at shared/remote databases.
+        synchronize: process.env.DB_SYNCHRONIZE === 'true',
         extra: {
           max: Number(configService.get('DB_POOL_MAX', 50)),
           min: Number(configService.get('DB_POOL_MIN', 5)),
