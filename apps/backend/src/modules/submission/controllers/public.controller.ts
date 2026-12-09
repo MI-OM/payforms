@@ -348,6 +348,18 @@ export class PublicController {
         ? submissionData.payer_email.trim()
         : undefined;
 
+    // Paystack rejects re-initializing a reference it already knows, so a pay
+    // link must reuse the checkout session cached on the payment row.
+    const cachedUrl = (payable as any).paystack_authorization_url as string | null | undefined;
+    if (cachedUrl) {
+      return {
+        reference: payment.reference,
+        status: payment.status,
+        authorization_url: cachedUrl,
+        access_code: ((payable as any).paystack_access_code as string | null | undefined) ?? null,
+      };
+    }
+
     const authorization = await this.paymentService.initializePaystack(
       payment.organization_id,
       payable,

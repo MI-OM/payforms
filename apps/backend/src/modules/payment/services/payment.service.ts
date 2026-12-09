@@ -35,6 +35,8 @@ type PaymentSchemaAvailability = {
   confirmed_by_user_id: boolean;
   confirmation_note: boolean;
   external_reference: boolean;
+  paystack_authorization_url: boolean;
+  paystack_access_code: boolean;
 };
 
 @Injectable()
@@ -681,7 +683,22 @@ export class PaymentService {
         },
       );
 
-      return response.data.data;
+      const checkout = response.data.data;
+
+      // Cache the checkout session: Paystack rejects a second initialize for
+      // the same reference, so repeat visits to a pay link must reuse this URL.
+      const schema = await this.getPaymentSchemaAvailability();
+      if (schema.paystack_authorization_url && checkout?.authorization_url) {
+        await this.paymentRepository.update(
+          { id: payment.id, organization_id: organizationId },
+          {
+            paystack_authorization_url: checkout.authorization_url,
+            paystack_access_code: checkout.access_code ?? null,
+          },
+        );
+      }
+
+      return checkout;
     } catch (error) {
       // Log only the status code and message — never the full axios error which
       // may contain the Authorization header (bearing the Paystack secret key).
@@ -1366,7 +1383,9 @@ export class PaymentService {
               'confirmed_at',
               'confirmed_by_user_id',
               'confirmation_note',
-              'external_reference'
+              'external_reference',
+              'paystack_authorization_url',
+              'paystack_access_code'
             )
         `)
         .then((rows: Array<{ column_name: string }>) => {
@@ -1377,6 +1396,8 @@ export class PaymentService {
             confirmed_by_user_id: columns.has('confirmed_by_user_id'),
             confirmation_note: columns.has('confirmation_note'),
             external_reference: columns.has('external_reference'),
+            paystack_authorization_url: columns.has('paystack_authorization_url'),
+            paystack_access_code: columns.has('paystack_access_code'),
           };
 
           if (!schema.payment_method) {
@@ -1420,6 +1441,12 @@ export class PaymentService {
     if (schema.external_reference) {
       selects.push(`${alias}.external_reference`);
     }
+    if (schema.paystack_authorization_url) {
+      selects.push(`${alias}.paystack_authorization_url`);
+    }
+    if (schema.paystack_access_code) {
+      selects.push(`${alias}.paystack_access_code`);
+    }
 
     if (selects.length > 0) {
       query.addSelect(selects);
@@ -1437,6 +1464,12 @@ export class PaymentService {
       confirmed_by_user_id: schema.confirmed_by_user_id ? (payment.confirmed_by_user_id ?? null) : null,
       confirmation_note: schema.confirmation_note ? (payment.confirmation_note ?? null) : null,
       external_reference: schema.external_reference ? (payment.external_reference ?? null) : null,
+      paystack_authorization_url: schema.paystack_authorization_url
+        ? (payment.paystack_authorization_url ?? null)
+        : null,
+      paystack_access_code: schema.paystack_access_code
+        ? (payment.paystack_access_code ?? null)
+        : null,
     });
   }
 
