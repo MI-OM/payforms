@@ -10,7 +10,7 @@ import { InternalNotification } from './entities/internal-notification.entity';
 import { ContactNotification } from './entities/contact-notification.entity';
 import { BillingService } from '../billing/billing.service';
 
-type EmailProvider = 'sendgrid' | 'mailgun' | 'brevo';
+type EmailProvider = 'sendgrid' | 'mailgun' | 'brevo' | 'resend';
 
 /**
  * Billing context for an email send. `organizationId` opts the send into the
@@ -173,8 +173,8 @@ export class NotificationService {
     const configuredProvider = this.trimOptionalValue(this.configService.get<string>('EMAIL_PROVIDER'));
     if (configuredProvider) {
       const provider = configuredProvider.toLowerCase();
-      if (provider !== 'sendgrid' && provider !== 'mailgun' && provider !== 'brevo') {
-        throw new BadRequestException('Invalid EMAIL_PROVIDER. Supported values: sendgrid, mailgun, brevo');
+      if (provider !== 'sendgrid' && provider !== 'mailgun' && provider !== 'brevo' && provider !== 'resend') {
+        throw new BadRequestException('Invalid EMAIL_PROVIDER. Supported values: sendgrid, mailgun, brevo, resend');
       }
 
       return provider as EmailProvider;
@@ -192,6 +192,11 @@ export class NotificationService {
       return 'brevo';
     }
 
+    const hasResend = !!this.trimOptionalValue(this.configService.get<string>('RESEND_API_KEY'));
+    if (hasResend) {
+      return 'resend';
+    }
+
     return 'sendgrid';
   }
 
@@ -200,6 +205,7 @@ export class NotificationService {
       sendgrid: 'SENDGRID_API_KEY',
       mailgun: 'MAILGUN_API_KEY',
       brevo: 'BREVO_API_KEY',
+      resend: 'RESEND_API_KEY',
     };
 
     const envKey = envKeyByProvider[provider];
@@ -380,6 +386,44 @@ export class NotificationService {
     );
   }
 
+  private async sendViaResend(
+    apiKey: string,
+    recipients: string[],
+    subject: string,
+    html: string,
+    attachments?: EmailAttachment[],
+  ) {
+    const fromAddress =
+      this.configService.get<string>('RESEND_FROM') || this.getFromAddress();
+
+    const payload: any = {
+      from: fromAddress,
+      to: recipients,
+      subject,
+      html,
+    };
+
+    if (attachments?.length) {
+      payload.attachments = attachments.map(att => ({
+        filename: att.filename,
+        content: typeof att.content === 'string'
+          ? Buffer.from(att.content, 'utf-8').toString('base64')
+          : att.content.toString('base64'),
+      }));
+    }
+
+    await axios.post(
+      'https://api.resend.com/emails',
+      payload,
+      {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+      },
+    );
+  }
+
   async sendEmail(
     recipients: string[],
     subject: string,
@@ -424,6 +468,12 @@ export class NotificationService {
 
           if (provider === 'brevo') {
             await this.sendViaBrevo(apiKey, [recipient], subject, html, attachments);
+            sentCount += 1;
+            continue;
+          }
+
+          if (provider === 'resend') {
+            await this.sendViaResend(apiKey, [recipient], subject, html, attachments);
             sentCount += 1;
             continue;
           }
