@@ -8,6 +8,8 @@
     "start:dev": "ts-node src/main.ts",
     "build": "tsc -p tsconfig.prod.json",
     "test": "jest --runInBand",
+    "test:unit": "jest --runInBand --testPathIgnorePatterns=test/integration",
+    "test:integration": "jest --runInBand --testPathPatterns=test/integration",
     "test:coverage": "jest --runInBand --coverage",
     "migration:run": "npx typeorm-ts-node-commonjs migration:run -d ./src/data-source.ts",
     "migration:run:prod": "node ./node_modules/typeorm/cli.js migration:run -d dist/data-source.js",

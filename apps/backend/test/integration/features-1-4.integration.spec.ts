@@ -1,4 +1,4 @@
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, ValidationPipe, VERSION_NEUTRAL, VersioningType } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module';
@@ -38,6 +38,18 @@ describe('Features 1 & 4 integration', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+
+    // Mirror the production bootstrap in src/main.ts. Without URI versioning
+    // the `/v1/market/*` routes do not exist in the test app; without the
+    // validation pipe, DTO validation tests do not exercise the real pipeline.
+    app.enableVersioning({
+      type: VersioningType.URI,
+      defaultVersion: VERSION_NEUTRAL,
+    });
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+    );
+
     await app.init();
 
     const registerRes = await request(app.getHttpServer())
@@ -197,7 +209,9 @@ describe('Features 1 & 4 integration', () => {
         .post('/contacts/imports/csv/validate')
         .set(auth())
         .send({
-          csv: 'first_name,email,phone\nJane,jane@example.com,+2348012345678',
+          // `last_name` remains required by the merged default template even
+          // though this test only overrides first_name/email/phone above.
+          csv: 'first_name,last_name,email,phone\nJane,Doe,jane@example.com,+2348012345678',
           template_id: templateId,
         });
 
