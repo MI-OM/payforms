@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -17,6 +17,8 @@ type ContactWithPasswordSetupToken = Contact & {
 
 @Injectable()
 export class ContactImportService {
+  private readonly logger = new Logger(ContactImportService.name);
+
   constructor(
     @InjectRepository(ContactImport)
     private contactImportRepository: Repository<ContactImport>,
@@ -32,9 +34,18 @@ export class ContactImportService {
     private contactImportTemplateService: ContactImportTemplateService,
   ) {}
 
-  async sendPasswordSetupEmails(organizationId: string, contacts: ContactWithPasswordSetupToken[]) {
+  /**
+   * Emails each contact their password-setup link. Returns delivery counts so
+   * callers can surface partial failures — a dead email provider must not look
+   * like a successful invite.
+   */
+  async sendPasswordSetupEmails(
+    organizationId: string,
+    contacts: ContactWithPasswordSetupToken[],
+  ): Promise<{ sent: number; failed: number; skipped: number }> {
+    const result = { sent: 0, failed: 0, skipped: 0 };
     if (!contacts.length) {
-      return;
+      return result;
     }
 
     const organization = await this.organizationRepository.findOne({ where: { id: organizationId } });
@@ -43,6 +54,7 @@ export class ContactImportService {
     for (const contact of contacts) {
       const passwordSetupToken = contact.password_setup_token;
       if (!contact.email || !contact.must_reset_password || !passwordSetupToken) {
+        result.skipped += 1;
         continue;
       }
 
@@ -51,7 +63,8 @@ export class ContactImportService {
         : '';
 
       if (!resetLink) {
-        console.warn('Skipping contact password setup email because FRONTEND_URL is not configured');
+        this.logger.warn('Skipping contact password setup email because FRONTEND_URL is not configured');
+        result.failed += 1;
         continue;
       }
 
@@ -62,10 +75,22 @@ export class ContactImportService {
           expiresInText: '7 days',
           actionLabel: 'Set your password',
         });
+        result.sent += 1;
       } catch (error) {
-        console.warn('Failed to send contact password setup email:', error);
+        result.failed += 1;
+        this.logger.warn(
+          `Failed to send contact password setup email to ${contact.email}: ${(error as Error)?.message}`,
+        );
       }
     }
+
+    if (result.failed > 0) {
+      this.logger.warn(
+        `Contact invite emails for org ${organizationId}: ${result.sent} sent, ${result.failed} failed, ${result.skipped} skipped`,
+      );
+    }
+
+    return result;
   }
 
   private validateRow(
@@ -368,7 +393,7 @@ export class ContactImportService {
     try {
       const contacts = (importJob.payload || []) as Array<any>;
       const createdContacts = await this.contactService.bulkImport(organizationId, contacts);
-      await this.sendPasswordSetupEmails(organizationId, createdContacts);
+      const inviteEmails = await this.sendPasswordSetupEmails(organizationId, createdContacts);
 
       importJob.status = ContactImportStatus.COMPLETED;
       importJob.success_count = createdContacts.length;
@@ -380,6 +405,7 @@ export class ContactImportService {
         import_id: importJob.id,
         status: importJob.status,
         created_count: createdContacts.length,
+        invite_emails: inviteEmails,
       };
     } catch (error: any) {
       importJob.status = ContactImportStatus.FAILED;

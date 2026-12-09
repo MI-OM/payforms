@@ -20,8 +20,11 @@ export class ContactController {
   @Post()
   async createContact(@Request() req, @Body() dto: CreateContactDto) {
     const contact = await this.contactService.create(req.user.organization_id, dto);
-    await this.contactImportService.sendPasswordSetupEmails(req.user.organization_id, [contact]);
-    return contact;
+    const inviteEmails = await this.contactImportService.sendPasswordSetupEmails(
+      req.user.organization_id,
+      [contact],
+    );
+    return Object.assign(contact, { invite_emails: inviteEmails });
   }
 
   @Get()
@@ -78,7 +81,11 @@ export class ContactController {
   async updateContact(@Request() req, @Param('id') id: string, @Body() dto: UpdateContactDto) {
     const contact = await this.contactService.update(req.user.organization_id, id, dto);
     if (contact) {
-      await this.contactImportService.sendPasswordSetupEmails(req.user.organization_id, [contact]);
+      const inviteEmails = await this.contactImportService.sendPasswordSetupEmails(
+        req.user.organization_id,
+        [contact],
+      );
+      return Object.assign(contact, { invite_emails: inviteEmails });
     }
     return contact;
   }
@@ -91,8 +98,11 @@ export class ContactController {
   @Post('import')
   async bulkImport(@Request() req, @Body() dto: BulkImportContactsDto) {
     const contacts = await this.contactService.bulkImport(req.user.organization_id, dto.contacts);
-    await this.contactImportService.sendPasswordSetupEmails(req.user.organization_id, contacts);
-    return contacts;
+    const inviteEmails = await this.contactImportService.sendPasswordSetupEmails(
+      req.user.organization_id,
+      contacts,
+    );
+    return { contacts, invite_emails: inviteEmails };
   }
 
   @Post('imports/validate')
