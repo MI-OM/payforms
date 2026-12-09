@@ -11,7 +11,8 @@ export type DomainEventType =
   | 'payment.completed'
   | 'payment.failed'
   | 'submission.created'
-  | 'contact.created';
+  | 'contact.created'
+  | 'group_payment_batch.created';
 
 export interface DomainEvent<TPayload = Record<string, unknown>> {
   type: DomainEventType;

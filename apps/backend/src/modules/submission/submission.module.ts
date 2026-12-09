@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Submission } from './entities/submission.entity';
+import { GroupPaymentBatch } from '../group/entities/group-payment-batch.entity';
 import { SubmissionService } from './services/submission.service';
 import { PublicController } from './controllers/public.controller';
 import { SubmissionController } from './controllers/submission.controller';
@@ -15,7 +16,7 @@ import { BillingModule } from '../billing/billing.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Submission, Contact]),
+    TypeOrmModule.forFeature([Submission, Contact, GroupPaymentBatch]),
     FormModule,
     PaymentModule,
     ContactModule,

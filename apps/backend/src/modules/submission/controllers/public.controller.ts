@@ -14,6 +14,9 @@ import { JwtService } from '@nestjs/jwt';
 import { Request } from 'express';
 import { parseOriginAllowList, resolveCallbackUrl, resolveParentOrigin } from '../utils/embed-security.util';
 import { OrganizationStatusService } from '../../organization/services/organization-status.service';
+import { GroupPaymentBatch } from '../../group/entities/group-payment-batch.entity';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 
 const PUBLIC_FORM_UNAVAILABLE_MESSAGE = 'This form is currently unavailable';
 
@@ -30,6 +33,8 @@ export class PublicController {
     private configService: ConfigService,
     private jwtService: JwtService,
     private organizationStatusService: OrganizationStatusService,
+    @InjectRepository(GroupPaymentBatch)
+    private groupPaymentBatchRepository: Repository<GroupPaymentBatch>,
   ) {}
 
   @Get('forms/:slug')
@@ -278,6 +283,84 @@ export class PublicController {
     } catch (error: any) {
       return { success: false, message: 'Payment verification failed' };
     }
+  }
+
+  /**
+   * Resume checkout for an already-created payment.
+   *
+   * Group payment batches pre-create PENDING payments per contact; the pay
+   * links they produce point here so the payer settles the existing obligation
+   * instead of the public form flow creating a duplicate submission+payment.
+   */
+  @Get('payments/:reference/checkout')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  async checkoutExistingPayment(
+    @Param('reference') reference: string,
+    @Req() req: Request,
+  ) {
+    const payment = await this.paymentService.findByReferenceGlobal(reference);
+    if (!payment) {
+      throw new NotFoundException('Payment not found');
+    }
+
+    await this.organizationStatusService.assertActive(
+      payment.organization_id,
+      PUBLIC_FORM_UNAVAILABLE_MESSAGE,
+    );
+
+    if (this.paymentService.isSuccessfulPaymentStatus(payment.status)) {
+      return {
+        reference: payment.reference,
+        status: payment.status,
+        already_settled: true,
+      };
+    }
+
+    // A payment cancelled through its batch must never be payable again —
+    // otherwise the payer could resurrect an obligation the admin revoked.
+    if (payment.status === 'FAILED' && payment.group_payment_batch_id) {
+      const batch = await this.groupPaymentBatchRepository.findOne({
+        where: { id: payment.group_payment_batch_id },
+        select: ['id', 'status'],
+      });
+      if (batch?.status === 'CANCELLED') {
+        throw new BadRequestException('This payment is no longer payable');
+      }
+    }
+
+    if (payment.payment_method && payment.payment_method !== 'ONLINE') {
+      throw new BadRequestException('This payment cannot be settled online');
+    }
+
+    const baseUrl = this.resolvePublicBaseUrl(req);
+    const callback = `${baseUrl}/public/payments/callback`;
+
+    // findById joins the submission so lump-sum payer_email is reachable;
+    // initializePaystack resolves contact emails on its own when present.
+    const payable = await this.paymentService.findById(
+      payment.organization_id,
+      payment.id,
+    ) ?? payment;
+
+    const submissionData = (payable as any).submission?.data;
+    const payerEmail =
+      typeof submissionData?.payer_email === 'string' && submissionData.payer_email.trim()
+        ? submissionData.payer_email.trim()
+        : undefined;
+
+    const authorization = await this.paymentService.initializePaystack(
+      payment.organization_id,
+      payable,
+      callback,
+      payerEmail,
+    );
+
+    return {
+      reference: payment.reference,
+      status: payment.status,
+      authorization_url: authorization?.authorization_url ?? null,
+      access_code: authorization?.access_code ?? null,
+    };
   }
 
   @Post('forms/:slug/submit')
