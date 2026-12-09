@@ -43,7 +43,11 @@ import { BillingModule } from '../billing/billing.module';
     // Enforces the plan's `contacts` hard limit on create/import.
     BillingModule,
   ],
-  controllers: [ContactController, ContactImportTemplateController, ContactQrCodeController, ContactTwoFactorAuthController],
+  // Register the static `/contacts/import-templates` controller before
+  // `ContactController`. Express matches routes in registration order, so
+  // `GET /contacts/:id` would otherwise swallow `GET /contacts/import-templates`
+  // and try to parse "import-templates" as a contact UUID.
+  controllers: [ContactImportTemplateController, ContactController, ContactQrCodeController, ContactTwoFactorAuthController],
   providers: [ContactService, ContactImportService, ContactImportTemplateService, ContactQrCodeService],
   exports: [ContactService, ContactImportTemplateService, ContactQrCodeService],
 })
