@@ -886,7 +886,6 @@ export class AuthService {
   private async assertOrganizationEmailVerified(organizationId: string) {
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
-      select: ['id', 'email_verified', 'created_at'],
     });
 
     if (
@@ -894,9 +893,27 @@ export class AuthService {
       && !organization.email_verified
       && organization.created_at >= EMAIL_VERIFICATION_ENFORCED_AFTER
     ) {
-      throw new ForbiddenException(
-        'Please verify your organization email address before logging in. Check your inbox for the verification link, or request a new one.',
-      );
+      // A blocked login is the moment the user most needs the link: resend the
+      // verification email — but only when no valid link is already outstanding,
+      // so repeat login attempts don't invalidate a link they may be clicking.
+      const hasOutstandingLink =
+        organization.email_verification_expires_at !== null
+        && organization.email_verification_expires_at > new Date();
+      if (!hasOutstandingLink) {
+        try {
+          await this.sendOrganizationEmailVerification(organization);
+        } catch (error) {
+          console.error('Failed to send verification email on blocked login:', error);
+        }
+      }
+
+      throw new ForbiddenException({
+        code: 'EMAIL_NOT_VERIFIED',
+        message:
+          'Please verify your organization email address before logging in. Check your inbox for the verification link, or request a new one.',
+        email: organization.email,
+        organization_id: organization.id,
+      });
     }
   }
 
