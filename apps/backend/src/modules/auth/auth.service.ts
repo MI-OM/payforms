@@ -394,6 +394,14 @@ export class AuthService {
       ORGANIZATION_HARD_STOP_MESSAGE,
     );
 
+    // Refresh is a token-issuance path just like login: an unverified
+    // organization must not be able to keep its session alive by refreshing.
+    // Impersonation tokens are exempt — platform support sessions must keep
+    // working so an operator can help a tenant verify.
+    if (!payload?.impersonation?.session_id) {
+      await this.assertOrganizationEmailVerified(user.organization_id);
+    }
+
     const refreshTokenMatches = await bcrypt.compare(refreshToken, user.refresh_token_hash);
     if (!refreshTokenMatches) {
       await this.userRepository.update(user.id, { refresh_token_hash: null });
