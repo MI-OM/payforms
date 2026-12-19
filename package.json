@@ -9,7 +9,7 @@
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
-  "author": "",
+  "author": "Ifeoluwa Bankole (Ifebanks)",
   "license": "ISC",
   "devDependencies": {
     "@types/node": "^25.5.0",
@@ -20,5 +20,6 @@
     "ts-node": "^10.9.2",
     "typescript": "^6.0.2",
     "zustand": "^5.0.12"
-  }
+  },
+  "homepage": "https://www.payforms.com.ng"
 }
