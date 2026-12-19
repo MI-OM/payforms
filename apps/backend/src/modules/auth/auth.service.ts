@@ -894,17 +894,13 @@ export class AuthService {
       && organization.created_at >= EMAIL_VERIFICATION_ENFORCED_AFTER
     ) {
       // A blocked login is the moment the user most needs the link: resend the
-      // verification email — but only when no valid link is already outstanding,
-      // so repeat login attempts don't invalidate a link they may be clicking.
-      const hasOutstandingLink =
-        organization.email_verification_expires_at !== null
-        && organization.email_verification_expires_at > new Date();
-      if (!hasOutstandingLink) {
-        try {
-          await this.sendOrganizationEmailVerification(organization);
-        } catch (error) {
-          console.error('Failed to send verification email on blocked login:', error);
-        }
+      // verification email on every attempt. (Tokens are persisted before the
+      // send, so a previously failed send can leave a valid-but-undelivered
+      // link outstanding — checking expiry alone would suppress the resend.)
+      try {
+        await this.sendOrganizationEmailVerification(organization);
+      } catch (error) {
+        console.error('Failed to send verification email on blocked login:', error);
       }
 
       throw new ForbiddenException({
