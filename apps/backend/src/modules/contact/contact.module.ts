@@ -7,6 +7,7 @@ import { ContactImportTemplate } from './entities/contact-import-template.entity
 import { ContactImportJobApplication } from './entities/contact-import-job-application.entity';
 import { ContactQrCode } from './entities/contact-qr-code.entity';
 import { QrCodeScan } from './entities/qr-code-scan.entity';
+import { QrScanSession } from './entities/qr-scan-session.entity';
 import { Group } from '../group/entities/group.entity';
 import { Payment } from '../payment/entities/payment.entity';
 import { Submission } from '../submission/entities/submission.entity';
@@ -33,6 +34,7 @@ import { BillingModule } from '../billing/billing.module';
       ContactImportJobApplication,
       ContactQrCode,
       QrCodeScan,
+      QrScanSession,
       Group,
       Payment,
       Submission,

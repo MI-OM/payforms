@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Body,
   Param,
   Request,
   UseGuards,
@@ -11,6 +12,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../auth/guards/roles.guard';
+import { Roles } from '../../auth/decorators/roles.decorator';
 import { ContactQrCodeService } from '../services/contact-qr-code.service';
 import { ConfigService } from '@nestjs/config';
 
@@ -136,7 +139,8 @@ export class ContactQrCodeController {
 
   /**
    * STAFF: Scan QR to view contact payment status (staff authenticated).
-   * Staff can scan to check student payment status.
+   * Requires an active scan session for the organization; each QR code can be
+   * scanned once per session.
    */
   @Post('scan/:qr_token')
   @UseGuards(JwtAuthGuard)
@@ -144,8 +148,8 @@ export class ContactQrCodeController {
   @ApiOperation({
     summary: 'Staff scans QR code to view contact payment status',
     description: `School staff/admin scans QR code to check student payment status.
-    Returns: Full contact and payment details.
-    Requires staff authentication (JWT).`,
+    Requires an active scan session and staff authentication (JWT).
+    Each QR code can only be scanned once per session.`,
   })
   async scanQr(@Param('qr_token') qrToken: string, @Request() req, @Req() httpReq: any) {
     if (!qrToken?.trim()) {
@@ -162,6 +166,21 @@ export class ContactQrCodeController {
       throw new BadRequestException('Cannot access QR code from different organization');
     }
 
+    // Scanning is gated behind an admin-enabled verification session.
+    const session = await this.qrCodeService.requireActiveSession(qrCode.organization_id);
+
+    // Once per session per QR code — a shared screenshot can't be reused.
+    const priorScan = await this.qrCodeService.wasScannedInSession(session.id, qrCode.id);
+    if (priorScan) {
+      return {
+        already_scanned: true,
+        scanned_at: priorScan.scanned_at,
+        contact_name: qrCode.contact
+          ? [qrCode.contact.first_name, qrCode.contact.last_name].filter(Boolean).join(' ') || 'Student'
+          : 'Student',
+      };
+    }
+
     // Record scan with staff user info
     await this.qrCodeService.recordScan(
       qrCode.id,
@@ -172,6 +191,7 @@ export class ContactQrCodeController {
         scannedByUserId: req.user.id,
         ipAddress: this.getClientIp(httpReq),
         userAgent: httpReq.get('user-agent'),
+        scanSessionId: session.id,
       },
     );
 
@@ -180,6 +200,48 @@ export class ContactQrCodeController {
       qrCode.organization_id,
       qrCode.contact_id,
     );
+  }
+
+  /**
+   * STAFF: Get the currently active scan session, if any.
+   */
+  @Get('scan-sessions/current')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get the active QR scan session for the organization' })
+  async getCurrentScanSession(@Request() req) {
+    const session = await this.qrCodeService.getActiveSession(req.user.organization_id);
+    return { session: session ?? null };
+  }
+
+  /**
+   * STAFF: Start a QR verification session.
+   * Optional body: { "ttl_minutes": 60 } — omit for no expiry.
+   */
+  @Post('scan-sessions/start')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Start a QR verification session' })
+  async startScanSession(@Request() req, @Body() body?: { ttl_minutes?: number }) {
+    const session = await this.qrCodeService.startSession(
+      req.user.organization_id,
+      req.user.id,
+      body?.ttl_minutes,
+    );
+    return { session };
+  }
+
+  /**
+   * STAFF: End the active QR verification session.
+   */
+  @Post('scan-sessions/end')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'End the active QR verification session' })
+  async endScanSession(@Request() req) {
+    return this.qrCodeService.endSession(req.user.organization_id);
   }
 
   /**

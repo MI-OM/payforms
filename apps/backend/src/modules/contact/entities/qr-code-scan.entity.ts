@@ -36,6 +36,7 @@ import { User } from '../../auth/entities/user.entity';
 @Index(['contact_id'])
 @Index(['scanned_by_user_id'])
 @Index(['organization_id', 'contact_id', 'scanned_at'])
+@Index(['scan_session_id', 'qr_code_id'])
 export class QrCodeScan {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -72,6 +73,13 @@ export class QrCodeScan {
    */
   @Column({ type: 'varchar', enum: ['public', 'authenticated', 'staff'] })
   access_mode: 'public' | 'authenticated' | 'staff';
+
+  /**
+   * Verification session this scan belongs to (staff scans only).
+   * Used to enforce once-per-session scanning.
+   */
+  @Column('uuid', { nullable: true })
+  scan_session_id: string | null;
 
   /**
    * IP address of the scanner.

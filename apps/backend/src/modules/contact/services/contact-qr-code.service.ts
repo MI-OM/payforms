@@ -1,9 +1,10 @@
-import { Injectable, BadRequestException, NotFoundException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException, NotFoundException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import { ContactQrCode } from '../entities/contact-qr-code.entity';
 import { QrCodeScan } from '../entities/qr-code-scan.entity';
+import { QrScanSession } from '../entities/qr-scan-session.entity';
 import { Contact } from '../entities/contact.entity';
 import { Payment } from '../../payment/entities/payment.entity';
 import { Submission } from '../../submission/entities/submission.entity';
@@ -36,6 +37,8 @@ export class ContactQrCodeService {
     private qrCodeRepository: Repository<ContactQrCode>,
     @InjectRepository(QrCodeScan)
     private scanRepository: Repository<QrCodeScan>,
+    @InjectRepository(QrScanSession)
+    private scanSessionRepository: Repository<QrScanSession>,
     @InjectRepository(Contact)
     private contactRepository: Repository<Contact>,
     @InjectRepository(Payment)
@@ -163,6 +166,7 @@ export class ContactQrCodeService {
       scannedByUserId?: string | null;
       ipAddress?: string | null;
       userAgent?: string | null;
+      scanSessionId?: string | null;
     },
   ): Promise<QrCodeScan> {
     const scan = this.scanRepository.create({
@@ -173,9 +177,103 @@ export class ContactQrCodeService {
       scanned_by_user_id: options?.scannedByUserId || null,
       ip_address: options?.ipAddress || null,
       user_agent: options?.userAgent || null,
+      scan_session_id: options?.scanSessionId || null,
     });
 
     return this.scanRepository.save(scan);
+  }
+
+  // --- Scan sessions -------------------------------------------------------
+
+  /**
+   * The currently active scan session for an organization, if any.
+   * Sessions past their expires_at are lazily ended.
+   */
+  async getActiveSession(organizationId: string): Promise<QrScanSession | null> {
+    const session = await this.scanSessionRepository.findOne({
+      where: { organization_id: organizationId, status: 'ACTIVE' },
+      order: { starts_at: 'DESC' },
+    });
+
+    if (!session) {
+      return null;
+    }
+
+    if (session.expires_at && session.expires_at.getTime() <= Date.now()) {
+      await this.endSession(organizationId);
+      return null;
+    }
+
+    return session;
+  }
+
+  /**
+   * Start a verification session. If one is already active it is returned
+   * unchanged (idempotent) — end it first to start a fresh one.
+   */
+  async startSession(
+    organizationId: string,
+    userId: string,
+    ttlMinutes?: number,
+  ): Promise<QrScanSession> {
+    const existing = await this.getActiveSession(organizationId);
+    if (existing) {
+      return existing;
+    }
+
+    const session = this.scanSessionRepository.create({
+      organization_id: organizationId,
+      created_by_user_id: userId,
+      status: 'ACTIVE',
+      expires_at: ttlMinutes && ttlMinutes > 0
+        ? new Date(Date.now() + ttlMinutes * 60 * 1000)
+        : null,
+    });
+
+    return this.scanSessionRepository.save(session);
+  }
+
+  /**
+   * End the active session, if any.
+   */
+  async endSession(organizationId: string): Promise<{ ended: boolean }> {
+    const session = await this.scanSessionRepository.findOne({
+      where: { organization_id: organizationId, status: 'ACTIVE' },
+    });
+
+    if (!session) {
+      return { ended: false };
+    }
+
+    await this.scanSessionRepository.update(
+      { id: session.id },
+      { status: 'ENDED', ended_at: new Date() },
+    );
+
+    return { ended: true };
+  }
+
+  /**
+   * Gate for staff scans: returns the active session or throws.
+   */
+  async requireActiveSession(organizationId: string): Promise<QrScanSession> {
+    const session = await this.getActiveSession(organizationId);
+    if (!session) {
+      throw new ForbiddenException(
+        'QR verification is not enabled. An administrator must start a scan session first.',
+      );
+    }
+    return session;
+  }
+
+  /**
+   * Whether this QR code was already scanned during the given session.
+   */
+  async wasScannedInSession(sessionId: string, qrCodeId: string): Promise<QrCodeScan | null> {
+    return this.scanRepository.findOne({
+      where: { scan_session_id: sessionId, qr_code_id: qrCodeId },
+      order: { scanned_at: 'ASC' },
+    });
   }
 
   /**
