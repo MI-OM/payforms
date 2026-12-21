@@ -14,6 +14,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Request } from 'express';
 import { parseOriginAllowList, resolveCallbackUrl, resolveParentOrigin } from '../utils/embed-security.util';
 import { OrganizationStatusService } from '../../organization/services/organization-status.service';
+import { PlanLimitExceededException } from '../../billing/billing.service';
 import { GroupPaymentBatch } from '../../group/entities/group-payment-batch.entity';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -431,20 +432,40 @@ export class PublicController {
         const nameParts = String(nameSource).trim().split(/\s+/).filter(Boolean);
         const firstName = nameParts[0] || dto.contact_email;
         const lastName = nameParts.slice(1).join(' ') || undefined;
-        const createdContact = await this.contactService.createFromPublic(
-          form.organization_id,
-          firstName,
-          lastName,
-          dto.contact_email,
-        );
-        contactId = createdContact.id;
+        try {
+          const createdContact = await this.contactService.createFromPublic(
+            form.organization_id,
+            firstName,
+            lastName,
+            dto.contact_email,
+          );
+          contactId = createdContact.id;
+        } catch (error) {
+          // Don't leak plan/limit internals to payers — the org is at its
+          // contact cap. The block is still audit-logged server-side.
+          if (error instanceof PlanLimitExceededException) {
+            throw new BadRequestException(
+              'This organization is not accepting new registrations right now. Please contact them directly to complete your payment.',
+            );
+          }
+          throw error;
+        }
       }
     }
 
-    const submission = await this.submissionService.create(form.organization_id, form.id, {
-      data: dto.data,
-      contact_id: contactId,
-    });
+    let submission;
+    try {
+      submission = await this.submissionService.create(form.organization_id, form.id, {
+        data: dto.data,
+        contact_id: contactId,
+      });
+    } catch (error) {
+      // Same treatment for the submissions cap — payers shouldn't see plan details.
+      if (error instanceof PlanLimitExceededException) {
+        throw new BadRequestException(PUBLIC_FORM_UNAVAILABLE_MESSAGE);
+      }
+      throw error;
+    }
 
     // Check if payment is required
     const requiresPayment = totalAmount && totalAmount > 0;
