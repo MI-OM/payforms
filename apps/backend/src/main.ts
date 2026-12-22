@@ -56,7 +56,7 @@ async function bootstrap() {
         return;
       }
 
-      const isLocalhostOrigin = /^http:\/\/localhost:(3000|5173|5701)$/.test(origin);
+      const isLocalhostOrigin = /^http:\/\/(localhost|127\.0\.0\.1):(3000|5173|5701)$/.test(origin);
       const isVercelPreview = /^https:\/\/.*\.vercel\.app$/.test(origin);
       const isTenantBaseDomainOrigin =
         !!tenantBaseDomain &&

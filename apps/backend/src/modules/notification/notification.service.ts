@@ -49,6 +49,8 @@ export class NotificationService {
     private internalNotificationRepository: Repository<InternalNotification>,
     @InjectRepository(ContactNotification)
     private contactNotificationRepository: Repository<ContactNotification>,
+    @InjectRepository(Organization)
+    private organizationRepository: Repository<Organization>,
     private billingService: BillingService,
   ) {}
 
@@ -653,15 +655,33 @@ export class NotificationService {
     attachment?: EmailAttachment,
     billing?: EmailBillingContext,
   ) {
-    const subject = 'Payment Reminder';
+    const organization = billing?.organizationId
+      ? await this.organizationRepository.findOne({ where: { id: billing.organizationId } })
+      : null;
+    const organizationName = organization?.name?.trim() || 'Your organization';
+    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[character] || character);
+    const safeOrganizationName = escapeHtml(organizationName);
+    const safeMessage = escapeHtml(message);
+    const subject = `${organizationName} | Outstanding Balance Notice`;
     const html = `
-      <div style="font-family: Arial, sans-serif; color: #1f2937; background: #f8fafc; padding: 24px;">
-        <div style="max-width: 620px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e5e7eb; overflow: hidden;">
-          <div style="padding: 20px 24px; background: #0f766e; color: #ffffff;">
-            <h1 style="margin: 0; font-size: 20px;">Payment Reminder</h1>
-            <p style="margin: 8px 0 0 0; color: #ccfbf1; font-size: 13px;">Please review the message below and any attached document.</p>
+      <div style="font-family: Arial, sans-serif; color: #111827; background: #f3f6f9; padding: 32px 16px;">
+        <div style="max-width: 560px; margin: 0 auto;">
+          <div style="display:flex; align-items:center; justify-content:space-between; padding: 0 12px 18px;">
+            <div style="font-size:14px; font-weight:700; letter-spacing:.08em; color:#071b2b;">${organization?.logo_url ? `<img src="${escapeHtml(organization.logo_url)}" alt="${safeOrganizationName}" style="max-height:32px; max-width:150px; object-fit:contain;"/>` : safeOrganizationName}</div>
+            <span style="font-size:9px; letter-spacing:.12em; color:#64748b;">PAYMENT NOTICE</span>
           </div>
-          <div style="padding: 24px; font-size: 15px; line-height: 1.6; color: #334155; white-space: pre-wrap;">${message}</div>
+          <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:28px 24px;">
+            <h1 style="margin:0 0 10px; font-size:28px; line-height:1.08; letter-spacing:-.04em; color:#071b2b;">Outstanding<br/>Balance.</h1>
+            <p style="margin:0 0 22px; color:#475569; font-size:13px; line-height:1.6;">A payment notice from ${safeOrganizationName} regarding an amount currently due.</p>
+            <div style="border-radius:6px; background:#071b2b; color:#ffffff; padding:18px 20px; margin-bottom:20px;">
+              <div style="font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:#a5c1d2;">Payment information</div>
+              <div style="margin-top:12px; font-size:14px; line-height:1.7; white-space:pre-wrap;">${safeMessage}</div>
+            </div>
+            <p style="margin:0; font-size:12px; line-height:1.6; color:#64748b;">Please contact ${safeOrganizationName}${organization?.email ? ` at <a href="mailto:${escapeHtml(organization.email)}" style="color:#087caf; text-decoration:none;">${escapeHtml(organization.email)}</a>` : ''} if you have already paid or need assistance.</p>
+          </div>
+          <div style="padding:16px 12px; text-align:center; color:#94a3b8; font-size:9px; letter-spacing:.08em;">${safeOrganizationName} · SECURE PAYMENT NOTICE</div>
         </div>
       </div>
     `;

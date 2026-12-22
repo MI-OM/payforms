@@ -24,6 +24,9 @@ describe('NotificationService', () => {
     create: jest.fn(),
     createQueryBuilder: jest.fn(),
   };
+  const organizationRepository = {
+    findOne: jest.fn().mockResolvedValue({ id: 'org-1', name: 'Test Organization' }),
+  };
   const billingService = {
     assertWithinHardLimit: jest.fn().mockResolvedValue(undefined),
     recordUsage: jest.fn().mockResolvedValue(undefined),
@@ -37,6 +40,7 @@ describe('NotificationService', () => {
       userRepository as any,
       internalNotificationRepository as any,
       contactNotificationRepository as any,
+      organizationRepository as any,
       billingService as any,
     );
   });

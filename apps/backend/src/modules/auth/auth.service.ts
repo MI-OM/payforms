@@ -201,6 +201,26 @@ export class AuthService {
     };
   }
 
+  async listPendingInvitations(user: User) {
+    const invitations = await this.invitationRepository.find({
+      where: { organization_id: user.organization_id, accepted: false },
+      order: { created_at: 'DESC' },
+    });
+    const now = Date.now();
+    const data = invitations
+      .filter(invitation => !invitation.expires_at || invitation.expires_at.getTime() > now)
+      .map(({ id, email, first_name, last_name, role, created_at, expires_at }) => ({
+        id,
+        email,
+        first_name,
+        last_name,
+        role,
+        created_at,
+        expires_at,
+      }));
+    return { data, total: data.length };
+  }
+
   async acceptInvite(dto: AcceptInviteDto) {
     validatePasswordStrength(dto.password);
 

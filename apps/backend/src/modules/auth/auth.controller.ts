@@ -65,6 +65,14 @@ export class AuthController {
     return this.authService.inviteUser(req.user, dto);
   }
 
+  @Get('invitations/pending')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  @ApiBearerAuth()
+  async listPendingInvitations(@Request() req) {
+    return this.authService.listPendingInvitations(req.user);
+  }
+
   @Post('accept-invite')
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   async acceptInvite(@Body() dto: AcceptInviteDto) {
